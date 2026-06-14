@@ -1,0 +1,33 @@
+# Node
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Mac
+.DS_Store
+__MACOSX/
+
+# Env
+.env
+
+# Next
+.next/
+.next/cache/
+
+# IDE
+.vscode/
+.idea/
+
+# Build
+/dist/
+
+# Docker
+.dockerignore
+
+# Mongodb
+mongo-data/
