@@ -1,6 +1,7 @@
 ﻿'use client'
 
 import { useMemo, useState, useCallback, useEffect } from 'react'
+import Link from 'next/link'
 import { Layout, Typography, Table, Tag, Badge, Space, notification, Button, Card } from 'antd'
 import { DesktopOutlined, ApiOutlined, FireOutlined, DatabaseOutlined } from '@ant-design/icons'
 import { useWebSocket } from '../hooks/useWebSocket'
@@ -149,7 +150,13 @@ export default function Dashboard() {
       title: 'Robot ID',
       dataIndex: 'robotId',
       key: 'robotId',
-      render: (value: string) => <Text strong>{value}</Text>,
+      render: (value: string) => (
+        <Link href={`/robot/${encodeURIComponent(value)}`}>
+          <Text strong style={{ color: '#1890ff' }}>
+            {value}
+          </Text>
+        </Link>
+      ),
     },
     {
       title: 'Status',
