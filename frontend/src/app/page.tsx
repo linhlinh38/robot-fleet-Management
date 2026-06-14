@@ -33,6 +33,50 @@ export default function Dashboard() {
     setAlerts((current) => current.filter((alert) => alert.robotId !== robotId))
   }, [])
 
+  const processTelemetry = useCallback(
+    (telemetry: Robot) => {
+      setRobotsById((prev) => {
+        const updated: Robot = {
+          ...telemetry,
+          lastSeen: new Date().toISOString(),
+        }
+
+        if (telemetry.batteryPercentage < 20 && !telemetry.isCharging) {
+          const lowAlert: Alert = {
+            id: `${telemetry.robotId}-low`,
+            robotId: telemetry.robotId,
+            type: 'low_battery',
+            message: `Robot ${telemetry.robotId} is low battery!`,
+            timestamp: new Date().toISOString(),
+            acknowledged: false,
+          }
+          addAlert(lowAlert)
+
+          const timestamp = new Date(telemetry.timestamp).getTime()
+          if (Date.now() - timestamp >= 5 * 60 * 1000) {
+            const criticalAlert: Alert = {
+              id: `${telemetry.robotId}-critical`,
+              robotId: telemetry.robotId,
+              type: 'critical_battery',
+              message: `Robot ${telemetry.robotId} will be shut down soon!`,
+              timestamp: new Date().toISOString(),
+              acknowledged: false,
+            }
+            addAlert(criticalAlert)
+          }
+        } else {
+          clearAlertsForRobot(telemetry.robotId)
+        }
+
+        return {
+          ...prev,
+          [telemetry.robotId]: updated,
+        }
+      })
+    },
+    [addAlert, clearAlertsForRobot]
+  )
+
   const handleRobotUpdate = useCallback(
     (event: MessageEvent) => {
       try {
@@ -40,49 +84,27 @@ export default function Dashboard() {
         if (message.type !== 'telemetry' || !message.data) return
 
         const telemetry = message.data as Robot
-        setRobotsById((prev) => {
-          const updated: Robot = {
-            ...telemetry,
-            lastSeen: new Date().toISOString(),
-          }
-
-          if (telemetry.batteryPercentage < 20 && !telemetry.isCharging) {
-            const lowAlert: Alert = {
-              id: `${telemetry.robotId}-low`,
-              robotId: telemetry.robotId,
-              type: 'low_battery',
-              message: `Robot ${telemetry.robotId} is low battery!`,
-              timestamp: new Date().toISOString(),
-              acknowledged: false,
-            }
-            addAlert(lowAlert)
-
-            const timestamp = new Date(telemetry.timestamp).getTime()
-            if (Date.now() - timestamp >= 5 * 60 * 1000) {
-              const criticalAlert: Alert = {
-                id: `${telemetry.robotId}-critical`,
-                robotId: telemetry.robotId,
-                type: 'critical_battery',
-                message: `Robot ${telemetry.robotId} will be shut down soon!`,
-                timestamp: new Date().toISOString(),
-                acknowledged: false,
-              }
-              addAlert(criticalAlert)
-            }
-          } else {
-            clearAlertsForRobot(telemetry.robotId)
-          }
-
-          return {
-            ...prev,
-            [telemetry.robotId]: updated,
-          }
-        })
+        processTelemetry(telemetry)
       } catch (error) {
         console.error('Failed to parse telemetry message', error)
       }
     },
-    [addAlert, clearAlertsForRobot]
+    [processTelemetry]
+  )
+
+  const triggerTestAlert = useCallback(
+    (robotId: string, batteryPercentage: number, isCharging: boolean, ageMinutes = 0) => {
+      processTelemetry({
+        robotId,
+        batteryPercentage,
+        wifiSignalStrength: -72,
+        isCharging,
+        temperature: 45,
+        memoryUsage: 40,
+        timestamp: new Date(Date.now() - ageMinutes * 60 * 1000).toISOString(),
+      })
+    },
+    [processTelemetry]
   )
 
   const { isConnected } = useWebSocket('ws://127.0.0.1:8080/dashboard', handleRobotUpdate)
@@ -216,9 +238,30 @@ export default function Dashboard() {
           <Card>
             <Space direction="vertical" style={{ width: '100%' }}>
               <Text type="secondary">Live data updates in real time from the robot WebSocket feed.</Text>
-              <Button type="primary" onClick={() => window.location.reload()}>
-                Reload Page
-              </Button>
+              <Space wrap>
+                <Button type="primary" onClick={() => window.location.reload()}>
+                  Reload Page
+                </Button>
+                <Button
+                  type="default"
+                  onClick={() => triggerTestAlert('TEST_ROBOT', 12, false, 0)}
+                >
+                  Force Low Battery Alert
+                </Button>
+                <Button
+                  type="primary"
+                  danger
+                  onClick={() => triggerTestAlert('TEST_ROBOT', 12, false, 6)}
+                >
+                  Force Critical Battery Alert
+                </Button>
+                <Button
+                  type="default"
+                  onClick={() => triggerTestAlert('TEST_ROBOT', 80, false, 0)}
+                >
+                  Clear Alerts
+                </Button>
+              </Space>
             </Space>
           </Card>
 
