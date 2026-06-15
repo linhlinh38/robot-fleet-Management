@@ -5,18 +5,10 @@ const { connectDB, models } = require('./database/index.js');
 const PORT = parseInt(process.env.PORT, 10) || 8080;
 const dashboardClients = new Set();
 
-const express = require('express');
-const cors = require('cors');
-
 const app = App({
   maxCompressedSize: 64 * 1024,
   maxBackpressure: 64 * 1024,
 });
-
-// lightweight Express app for HTTP endpoints
-const httpApp = express();
-httpApp.use(cors());
-httpApp.use(express.json());
 
 app.ws('/robots', {
   upgrade: (res, req, context) => {
@@ -66,15 +58,11 @@ app.ws('/robots', {
         }
       }
 
-      const msg = JSON.stringify({ type: 'telemetry', data: telemetry });
-      dashboardClients.forEach((client) => {
-        try {
-          client.send(msg);
-        } catch (err) {
-          console.warn('Dashboard send error:', err.message || err);
-          dashboardClients.delete(client);
-        }
-      });
+      broadcastTelemetry(telemetry);
+
+      if (typeof process.send === 'function') {
+        process.send({ type: 'telemetry', telemetry, origin: process.pid });
+      }
 
       console.log(`Received telemetry from ${telemetry.robotId}`);
     } catch (error) {
@@ -132,30 +120,74 @@ function isValidTimestamp(value) {
   return value instanceof Date && !Number.isNaN(value.valueOf());
 }
 
+function broadcastTelemetry(telemetry) {
+  const msg = JSON.stringify({ type: 'telemetry', data: telemetry });
+  dashboardClients.forEach((client) => {
+    try {
+      client.send(msg);
+    } catch (err) {
+      console.warn('Dashboard send error:', err.message || err);
+      dashboardClients.delete(client);
+    }
+  });
+}
+
+if (typeof process.send === 'function') {
+  process.on('message', (msg) => {
+    if (msg && msg.type === 'telemetry' && msg.telemetry) {
+      broadcastTelemetry(msg.telemetry);
+    }
+  });
+}
+
 async function startServer() {
   await connectDB();
 
-  // Mount express endpoints onto uWebSockets by running a small HTTP server
-  const httpPort = PORT + 1; // lightweight HTTP server on PORT+1
+  app.any('/api/telemetry/*', (res, req) => {
+    const rawUrl = req.getUrl() || '';
+    const rawPath = rawUrl.split('?')[0] || '';
+    const robotId = rawPath.replace(/^\/api\/telemetry\//, '');
+    const query = qs.parse(req.getQuery() || '');
+    const hours = Number(query.hours) || 6;
+    const since = new Date(Date.now() - hours * 60 * 60 * 1000);
+    const Telemetry = models.Telemetry;
+    let aborted = false;
 
-  httpApp.get('/api/telemetry/:robotId', async (req, res) => {
-    try {
-      const robotId = req.params.robotId;
-      const hours = Number(req.query.hours) || 6;
-      const since = new Date(Date.now() - hours * 60 * 60 * 1000);
-      const Telemetry = models.Telemetry;
-      if (!Telemetry) return res.status(500).json({ error: 'Telemetry model not initialized' });
+    res.onAborted(() => {
+      aborted = true;
+    });
 
-      const docs = await Telemetry.find({ robotId, timestamp: { $gte: since } }).sort({ timestamp: -1 }).limit(10000).lean();
-      return res.json({ robotId, hours, count: docs.length, data: docs });
-    } catch (err) {
-      console.error('HTTP /api/telemetry error:', err.message || err);
-      return res.status(500).json({ error: err.message || String(err) });
+    if (!robotId) {
+      res.writeStatus('400 Bad Request');
+      res.writeHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'robotId is required in the URL path' }));
+      return;
     }
-  });
 
-  httpApp.listen(httpPort, () => {
-    console.log(`📡 HTTP API server listening on port ${httpPort}`);
+    if (!Telemetry) {
+      res.writeStatus('500 Internal Server Error');
+      res.writeHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'Telemetry model not initialized' }));
+      return;
+    }
+
+    Telemetry.find({ robotId, timestamp: { $gte: since } })
+      .sort({ timestamp: -1 })
+      .limit(10000)
+      .lean()
+      .then((docs) => {
+        if (aborted) return;
+        res.writeHeader('Content-Type', 'application/json');
+        res.writeHeader('Access-Control-Allow-Origin', '*');
+        res.end(JSON.stringify({ robotId, hours, count: docs.length, data: docs }));
+      })
+      .catch((err) => {
+        if (aborted) return;
+        console.error('HTTP /api/telemetry error:', err.message || err);
+        res.writeStatus('500 Internal Server Error');
+        res.writeHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: err.message || String(err) }));
+      });
   });
 
   app.listen(PORT, (token) => {
@@ -168,12 +200,16 @@ async function startServer() {
   });
 }
 
-startServer().catch((error) => {
-  console.error('Failed to start server:', error.message || error);
-  process.exit(1);
-});
+module.exports = { startServer };
 
-process.on('SIGINT', () => {
-  console.log('\n📛 Shutting down server...');
-  process.exit(0);
-});
+if (require.main === module) {
+  startServer().catch((error) => {
+    console.error('Failed to start server:', error.message || error);
+    process.exit(1);
+  });
+
+  process.on('SIGINT', () => {
+    console.log('\n📛 Shutting down server...');
+    process.exit(0);
+  });
+}

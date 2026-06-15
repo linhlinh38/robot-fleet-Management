@@ -1,0 +1,68 @@
+version: "3.8"
+
+# To run with clustering enabled, override docker-compose:
+#   docker compose -f docker-compose.yml -f docker-compose.cluster.yml up -d
+# Or set CLUSTER_MODE=cluster.js environment variable before running
+
+services:
+  mongo:
+    image: mongo:6
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    ports:
+      - "27017:27017"
+    environment:
+      - MONGO_INITDB_DATABASE=robot-fleet
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      - MONGODB_URI=mongodb://mongo:27017/robot-fleet
+      - NODE_ENV=production
+      - CLUSTER_MODE=${CLUSTER_MODE:-app.js}
+      - WORKERS=${WORKERS:-4}
+      - PORT=8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      - mongo
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - sh
+        - -c
+        - "curl -f http://localhost:8080/ || exit 0"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - sh
+        - -c
+        - "curl -f http://localhost:3000/ || exit 0"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  mongo-data:
+    driver: local

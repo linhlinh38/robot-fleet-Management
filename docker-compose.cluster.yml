@@ -1,0 +1,18 @@
+# Optional Docker Compose override for Q4 clustering mode
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.cluster.yml up -d
+#
+# Or with environment variables:
+#   WORKERS=8 docker compose -f docker-compose.yml -f docker-compose.cluster.yml up -d
+
+version: "3.8"
+
+services:
+  backend:
+    environment:
+      - CLUSTER_MODE=cluster.js
+      - WORKERS=${WORKERS:-8}
+    # Optional: Pin backend to specific number of replicas if using Swarm
+    # deploy:
+    #   replicas: 1  # Single container with multi-worker process
